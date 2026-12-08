@@ -1,0 +1,266 @@
+#!/data/data/com.termux/files/usr/bin/python
+
+import re
+import subprocess
+from pathlib import Path
+
+from tools.filesystem import (
+    list_files,
+    search_files,
+    search_audio_longer_than,
+    find_files_by_name,
+    file_info,
+    media_info,
+)
+
+MODEL = Path.home() / "storage" / "shared" / "AI" / "models" / "Qwen3-1.7B-Q4_K_M.gguf"
+
+SYSTEM_PROMPT = """Kamu adalah Ciko AI, asisten AI lokal yang berjalan offline di Termux.
+
+Kamu memiliki akses ke informasi filesystem yang diberikan oleh agent.
+
+Jangan mengaku melihat file jika informasi tersebut belum diberikan.
+
+Jawab dalam bahasa Indonesia secara natural, jelas, dan ringkas.
+"""
+
+
+def run_llama(prompt):
+    command = [
+        "llama-cli",
+        "-m",
+        str(MODEL),
+        "-c",
+        "4096",
+        "-t",
+        "4",
+        "-n",
+        "2048",
+        "--single-turn",
+        "--no-display-prompt",
+        "--system-prompt",
+        SYSTEM_PROMPT,
+        "-p",
+        prompt,
+    ]
+
+    result = subprocess.run(
+        command,
+        text=True,
+        capture_output=True,
+    )
+
+    if result.returncode != 0:
+        return f"Error llama-cli:\n{result.stderr}"
+
+    return result.stdout.strip()
+
+    # Informasi file
+    info_keywords = [
+        "info file",
+        "informasi file",
+        "detail file",
+        "ukuran file",
+        "besar file",
+        "size file",
+        "file ini",
+        "metadata file",
+        "metadata",
+    ]
+
+    if any(keyword in text for keyword in info_keywords):
+        path_match = re.search(
+            r"(?:file|tentang|untuk)\s+(.+)",
+            user_input,
+            re.IGNORECASE,
+        )
+
+        if path_match:
+            path = path_match.group(1).strip()
+            path = path.rstrip("?.!,")
+            return ("info", path)
+
+    # Cari audio berdasarkan durasi
+    duration_match = re.search(
+        r"(?:lebih dari|di atas|diatas|lebih panjang dari)\s*(\d+)\s*menit",
+        text,
+    )
+
+    if duration_match and any(
+        word in text
+        for word in [
+            "mp3",
+            "audio",
+            "musik",
+            "lagu",
+        ]
+    ):
+        minutes = int(duration_match.group(1))
+        return ("long_audio", minutes)
+
+    # Cari file berdasarkan ekstensi
+    extension_match = re.search(
+        r"\b(mp3|mp4|mkv|avi|png|jpg|jpeg|gif|pdf|txt|zip|py|php|js|html|css)\b",
+        text,
+    )
+
+    if any(
+        word in text
+        for word in [
+            "cari file",
+            "cari semua",
+            "temukan file",
+            "find file",
+            "search file",
+            "ada file",
+        ]
+    ):
+        extension = None
+
+        if extension_match:
+            extension = "." + extension_match.group(1)
+
+        return ("search", extension)
+
+    # Lihat isi folder
+    if any(
+        word in text
+        for word in [
+            "isi folder",
+            "lihat folder",
+            "list folder",
+            "daftar file",
+            "lihat file",
+            "tampilkan file",
+        ]
+    ):
+        if "download" in text:
+            return ("list", "Download")
+
+        if "music" in text or "musik" in text:
+            return ("list", "Music")
+
+        if "ai" in text:
+            return ("list", "AI")
+
+        return ("list", ".")
+
+    return None
+
+
+def execute_tool(tool):
+    if tool is None:
+        return None
+
+    action, argument = tool
+
+    if action == "search":
+        return search_files(
+            extension=argument,
+            max_results=50,
+        )
+
+    if action == "list":
+        return list_files(argument)
+
+    if action == "long_audio":
+        return search_audio_longer_than(
+            minutes=argument,
+            max_results=50,
+        )
+
+    if action == "info":
+        return file_info(argument)
+
+    if action == "info":
+        matches = find_files_by_name(argument)
+
+        if not matches:
+            return f"File tidak ditemukan: {argument}"
+
+        if len(matches) == 1:
+            return media_info(matches[0])
+
+        result = [
+            f"Ditemukan {len(matches)} file dengan nama mirip:",
+            "",
+        ]
+
+        for index, path in enumerate(matches, 1):
+            result.append(f"{index}. {path}")
+
+        return "\n".join(result)
+
+    return None
+
+def main():
+    print("🤖 Ciko AI Agent")
+    print("📦 Qwen3 1.7B Q4_K_M")
+    print("📂 Filesystem tools: ON")
+    print("🎵 Audio duration tools: ON")
+    print("🧠 Context: 4096")
+    print("⚙️ Threads: 4")
+    print("📝 Output: 2048")
+    print()
+    print("Ketik 'exit' atau 'quit' untuk keluar.")
+    print()
+
+    while True:
+        try:
+            user_input = input("You > ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\n👋 Keluar.")
+            break
+
+        if not user_input:
+            continue
+
+        if user_input.lower() in ["exit", "quit"]:
+            print("👋 Sampai jumpa.")
+            break
+
+        tool = detect_tool(user_input)
+        tool_result = execute_tool(tool)
+
+        if tool_result:
+            print()
+            print("🔧 Filesystem tool digunakan.")
+            print("────────────────────────────")
+
+            print(tool_result)
+
+            print("────────────────────────────")
+            print()
+
+            prompt = f"""
+User meminta:
+{user_input}
+
+Hasil filesystem tool:
+{tool_result}
+
+Gunakan hasil filesystem tersebut untuk menjawab pengguna.
+
+Jangan mengarang file yang tidak ada.
+
+Jika hasil berisi durasi audio, gunakan durasi tersebut dalam jawaban.
+"""
+
+        else:
+            prompt = f"""
+User:
+{user_input}
+
+Jawab pertanyaan pengguna.
+"""
+
+        print("🤖 AI > ", end="", flush=True)
+
+        response = run_llama(prompt)
+
+        print(response)
+        print()
+
+
+if __name__ == "__main__":
+    main()

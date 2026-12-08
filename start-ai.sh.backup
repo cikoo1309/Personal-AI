@@ -1,0 +1,24 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+MODEL="$HOME/storage/shared/AI/models/Qwen3-1.7B-Q4_K_M.gguf"
+
+if [ ! -f "$MODEL" ]; then
+    echo "❌ Model tidak ditemukan:"
+    echo "$MODEL"
+    exit 1
+fi
+
+echo "🤖 Ciko AI"
+echo "📦 Qwen3 1.7B Q4_K_M"
+echo "🧠 Context : 4096"
+echo "⚙️ Threads : 4"
+echo "📝 Output  : 2048"
+echo ""
+echo "Ketik Ctrl+C untuk keluar."
+echo ""
+
+exec llama-cli \
+    -m "$MODEL" \
+    -c 4096 \
+    -t 4 \
+    -n 2048

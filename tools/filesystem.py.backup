@@ -1,0 +1,350 @@
+from pathlib import Path
+import os
+import subprocess
+
+
+STORAGE = Path.home() / "storage" / "shared"
+AI_FOLDER = STORAGE / "AI"
+
+
+def list_files(path="."):
+    target = (STORAGE / path).resolve()
+
+    if not target.exists():
+        return f"Folder tidak ditemukan: {path}"
+
+    if not target.is_dir():
+        return f"Bukan folder: {path}"
+
+    results = []
+
+    try:
+        for item in target.iterdir():
+            kind = "DIR " if item.is_dir() else "FILE"
+            results.append(f"{kind} {item.name}")
+
+    except PermissionError:
+        return f"Tidak memiliki izin membaca folder: {path}"
+
+    if not results:
+        return "Folder kosong."
+
+    return "\n".join(sorted(results, key=str.lower))
+
+
+def search_files(extension=None, name=None, max_results=50):
+    results = []
+
+    extension = extension.lower() if extension else None
+    name = name.lower() if name else None
+
+    for root, dirs, files in os.walk(STORAGE):
+
+        dirs[:] = [
+            d for d in dirs
+            if d not in {
+                "data",
+                "obb",
+                ".thumbnails",
+                ".cache",
+            }
+        ]
+
+        for filename in files:
+            try:
+                if extension and Path(filename).suffix.lower() != extension:
+                    continue
+
+                if name and name not in filename.lower():
+                    continue
+
+                results.append(
+                    os.path.join(root, filename)
+                )
+
+                if len(results) >= max_results:
+                    return "\n".join(results)
+
+            except (PermissionError, OSError):
+                continue
+
+    if not results:
+        return "Tidak menemukan file."
+
+    return "\n".join(results)
+
+
+def find_files_by_name(name, max_results=20):
+    """
+    Mencari file berdasarkan nama secara case-insensitive.
+    """
+
+    target_name = name.strip().lower()
+
+    if not target_name:
+        return []
+
+    # Coba lokasi langsung terlebih dahulu.
+    possible_paths = [
+        Path(name),
+        STORAGE / name,
+    ]
+
+    for path in possible_paths:
+        try:
+            if path.is_file():
+                return [str(path.resolve())]
+        except (PermissionError, OSError):
+            pass
+
+    # Pencarian ke storage.
+    for root, dirs, files in os.walk(STORAGE):
+
+        dirs[:] = [
+            d for d in dirs
+            if d not in {
+                "data",
+                "obb",
+                ".thumbnails",
+                ".cache",
+            }
+        ]
+
+        for filename in files:
+
+            if filename.lower() != target_name:
+                continue
+
+            full_path = os.path.join(root, filename)
+
+            try:
+                if os.path.isfile(full_path):
+                    return [full_path]
+
+            except (PermissionError, OSError):
+                continue
+
+    return []
+
+
+def file_info(path):
+    """
+    Menampilkan informasi dasar file.
+    """
+
+    target = Path(path)
+
+    if not target.is_absolute():
+        target = STORAGE / path
+
+    try:
+        target = target.resolve()
+
+        if not target.exists():
+            return f"File tidak ditemukan: {path}"
+
+        if not target.is_file():
+            return f"Bukan file: {path}"
+
+        stat = target.stat()
+        size = stat.st_size
+
+        if size < 1024:
+            size_text = f"{size} B"
+
+        elif size < 1024 ** 2:
+            size_text = f"{size / 1024:.2f} KB"
+
+        elif size < 1024 ** 3:
+            size_text = f"{size / (1024 ** 2):.2f} MB"
+
+        else:
+            size_text = f"{size / (1024 ** 3):.2f} GB"
+
+        return (
+            f"Nama     : {target.name}\n"
+            f"Path     : {target}\n"
+            f"Ukuran   : {size_text}\n"
+            f"Ekstensi : {target.suffix or '-'}"
+        )
+
+    except PermissionError:
+        return f"Tidak memiliki izin membaca file: {path}"
+
+    except OSError as e:
+        return f"Gagal membaca file: {e}"
+
+
+def media_info(path):
+    """
+    Membaca metadata media menggunakan ffprobe.
+    """
+
+    target = Path(path)
+
+    if not target.is_absolute():
+        target = STORAGE / path
+
+    try:
+        target = target.resolve()
+
+        if not target.exists():
+            return f"File tidak ditemukan: {target}"
+
+        if not target.is_file():
+            return f"Bukan file: {target}"
+
+    except (PermissionError, OSError) as e:
+        return f"Gagal mengakses file: {e}"
+
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=filename,duration,size,format_name",
+        "-of",
+        "default=noprint_wrappers=1",
+        str(target),
+    ]
+
+    try:
+        result = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+
+        if result.returncode != 0:
+            return (
+                "Gagal membaca informasi media.\n"
+                + result.stderr.strip()
+            )
+
+        return result.stdout.strip()
+
+    except FileNotFoundError:
+        return (
+            "ffprobe tidak ditemukan. "
+            "Pastikan ffmpeg sudah terinstall."
+        )
+
+    except subprocess.TimeoutExpired:
+        return "ffprobe terlalu lama membaca file."
+
+    except Exception as e:
+        return f"Error media_info: {e}"
+
+
+def search_audio_longer_than(minutes, max_results=50):
+    """
+    Mencari file audio dengan durasi lebih dari
+    jumlah menit yang diberikan.
+    """
+
+    results = []
+
+    extensions = {
+        ".mp3",
+        ".m4a",
+        ".wav",
+        ".flac",
+        ".ogg",
+        ".opus",
+        ".aac",
+    }
+
+    minimum_seconds = minutes * 60
+
+    for root, dirs, files in os.walk(STORAGE):
+
+        dirs[:] = [
+            d for d in dirs
+            if d not in {
+                "data",
+                "obb",
+                ".thumbnails",
+                ".cache",
+            }
+        ]
+
+        for filename in files:
+
+            path = os.path.join(root, filename)
+
+            if Path(filename).suffix.lower() not in extensions:
+                continue
+
+            try:
+                command = [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    path,
+                ]
+
+                result = subprocess.run(
+                    command,
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+
+                if result.returncode != 0:
+                    continue
+
+                duration_text = result.stdout.strip()
+
+                if not duration_text:
+                    continue
+
+                duration = float(duration_text)
+
+                if duration > minimum_seconds:
+
+                    total_seconds = int(duration)
+
+                    hours = total_seconds // 3600
+                    mins = (total_seconds % 3600) // 60
+                    secs = total_seconds % 60
+
+                    if hours > 0:
+                        duration_display = (
+                            f"{hours}:{mins:02d}:{secs:02d}"
+                        )
+                    else:
+                        duration_display = (
+                            f"{mins}:{secs:02d}"
+                        )
+
+                    results.append(
+                        f"{duration_display} | {path}"
+                    )
+
+                    if len(results) >= max_results:
+                        return "\n".join(
+                            sorted(results, reverse=True)
+                        )
+
+            except (
+                PermissionError,
+                OSError,
+                ValueError,
+                subprocess.TimeoutExpired,
+            ):
+                continue
+
+    if not results:
+        return (
+            f"Tidak menemukan file audio "
+            f"yang berdurasi lebih dari {minutes} menit."
+        )
+
+    return "\n".join(
+        sorted(results, reverse=True)
+    )
